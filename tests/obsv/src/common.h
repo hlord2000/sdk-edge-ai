@@ -1,0 +1,55 @@
+/*
+ * Copyright (c) 2026 Nordic Semiconductor ASA
+ *
+ * SPDX-License-Identifier: LicenseRef-Nordic-5-Clause
+ */
+
+#ifndef TEST_OBSV_COMMON_H
+#define TEST_OBSV_COMMON_H
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+
+#include <zephyr/ztest.h>
+
+#include <nrf_edgeai/obsv/nrf_edgeai_obsv.h>
+
+#define TEST_MODEL_ID	   7
+#define TEST_MODEL_VERSION 1
+#define TEST_NUM_CLASSES   NRF_EDGEAI_OBSV_MAX_CLASSES
+#define TEST_NUM_BINS	   NRF_EDGEAI_OBSV_PROBS_DISTRIBUTION_BIN_NUM
+
+/**
+ * @brief Per-metric snapshot slot captured by tests.
+ *
+ * The core library hands back a pointer into internal state via
+ * nrf_edgeai_obsv_metric_snapshot_t. Tests copy the counters into a local
+ * buffer so later updates do not invalidate the data under verification.
+ */
+struct test_metric_capture {
+	bool present;
+	uint32_t metric_id;
+	uint32_t version;
+	uint16_t num_rows;
+	uint16_t num_cols;
+	uint32_t counts[TEST_NUM_CLASSES * TEST_NUM_CLASSES];
+};
+
+/**
+ * @brief Captured snapshots for the two known metrics plus a count of
+ *        visited entries.
+ */
+struct test_snapshots {
+	uint32_t visited;
+	struct test_metric_capture probs_distribution;
+	struct test_metric_capture transition_matrix;
+};
+
+/**
+ * @brief for_each_metric callback that copies snapshots into
+ *        @p user (a @c struct test_snapshots pointer) keyed by metric_id.
+ */
+bool test_capture_cb(const nrf_edgeai_obsv_metric_snapshot_t *snap, void *user);
+
+#endif /* TEST_OBSV_COMMON_H */

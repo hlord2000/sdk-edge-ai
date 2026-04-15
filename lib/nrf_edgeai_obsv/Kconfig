@@ -1,0 +1,48 @@
+#
+# Copyright (c) 2026 Nordic Semiconductor ASA
+#
+# SPDX-License-Identifier: LicenseRef-Nordic-5-Clause
+#
+
+menuconfig NRF_EDGEAI_OBSV
+	bool "Edge AI Observability"
+	help
+	  Enable the Edge AI observability library.
+	  Collects runtime metrics from class probabilities and exposes them
+	  as typed snapshots that transport layers can serialize as they wish.
+
+if NRF_EDGEAI_OBSV
+
+config NRF_EDGEAI_OBSV_MAX_CLASSES
+	int "Maximum number of model output classes"
+	default 4
+	help
+	  Upper bound on model output classes tracked by observability metrics.
+	  Affects static memory allocation for per-class metric payloads.
+
+config NRF_EDGEAI_OBSV_METRIC_PROBS_DISTRIBUTION
+	bool "Probability distribution metric"
+	default y
+	help
+	  Per-class histogram of inference probability values.
+
+if NRF_EDGEAI_OBSV_METRIC_PROBS_DISTRIBUTION
+
+config NRF_EDGEAI_OBSV_PROBS_DISTRIBUTION_BIN_NUM
+	int "Number of histogram bins"
+	default 4
+	range 4 16
+	help
+	  Number of bins in the probability histogram per class.
+	  Bin edges default to uniform spacing but can be overridden
+	  at runtime via nrf_obsv_probs_dist_cfg_t.
+
+endif # NRF_EDGEAI_OBSV_METRIC_PROBS_DISTRIBUTION
+
+config NRF_EDGEAI_OBSV_METRIC_TRANSITION_MATRIX
+	bool "Transition matrix metric"
+	default y
+	help
+	  Tracks class-to-class transitions across consecutive inferences.
+
+endif # NRF_EDGEAI_OBSV

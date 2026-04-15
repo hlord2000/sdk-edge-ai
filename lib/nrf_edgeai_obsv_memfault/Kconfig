@@ -1,0 +1,47 @@
+#
+# Copyright (c) 2026 Nordic Semiconductor ASA
+#
+# SPDX-License-Identifier: LicenseRef-Nordic-5-Clause
+#
+
+menuconfig NRF_EDGEAI_OBSV_MEMFAULT
+	bool "Memfault transport for Edge AI Observability"
+	depends on NRF_EDGEAI_OBSV
+	depends on MEMFAULT_CDR_ENABLE
+	depends on ZCBOR
+	help
+	  Encodes observability snapshots as CBOR and publishes them to Memfault
+	  as a Custom Data Recording (CDR) binary blob.
+
+	  Enable CONFIG_ZCBOR=y in the application configuration; this
+	  option uses depends-on rather than select to avoid a Kconfig
+	  dependency loop through MEMFAULT_CDR_ENABLE.
+
+if NRF_EDGEAI_OBSV_MEMFAULT
+
+module = NRF_EDGEAI_OBSV_MEMFAULT
+module-str = nrf_edgeai_obsv_mflt
+source "subsys/logging/Kconfig.template.log_config"
+
+config NRF_EDGEAI_OBSV_MEMFAULT_AUTO_COLLECT
+	bool "Periodically refresh the CDR payload"
+	help
+	  Spawns a delayable work item on the system workqueue that
+	  calls nrf_edgeai_obsv_memfault_collect() on a fixed
+	  interval. Use this when the transport drains opportunistically
+	  (BT_MDS, MEMFAULT_HTTP_PERIODIC_UPLOAD) and the application
+	  does not want to wire a timer itself. The first collect runs
+	  one interval after nrf_edgeai_obsv_memfault_init().
+
+config NRF_EDGEAI_OBSV_MEMFAULT_AUTO_COLLECT_INTERVAL_SEC
+	int "Auto-collect interval (seconds)"
+	depends on NRF_EDGEAI_OBSV_MEMFAULT_AUTO_COLLECT
+	default 3600
+	range 60 86400
+	help
+	  Must be less than or equal to
+	  MEMFAULT_HTTP_PERIODIC_UPLOAD_INTERVAL_SECS when HTTP periodic
+	  upload is used, so each upload sees a fresh snapshot. A build
+	  assertion enforces this when both options are enabled.
+
+endif # NRF_EDGEAI_OBSV_MEMFAULT
