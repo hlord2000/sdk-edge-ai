@@ -26,9 +26,9 @@
 
 #include "inference_postprocessing.h"
 
-#if defined(CONFIG_BLE_MODE_HID)
+#if IS_ENABLED(CONFIG_BLE_MODE_HID)
 #include "ble/hid/ble_hid.h"
-#elif defined(CONFIG_BLE_MODE_NUS)
+#elif IS_ENABLED(CONFIG_BLE_MODE_NUS)
 #include "ble/nus/ble_nus.h"
 #elif defined(CONFIG_BLE_MODE_GATT_CUSTOM)
 #include "ble/gatt/ble_gatt.h"
@@ -96,6 +96,24 @@ static void handle_inference_result(nrf_edgeai_t *model);
 static bool ble_connected;
 static app_remotectrl_mode_t keyboard_ctrl_mode = APP_REMOTECTRL_MODE_MUSIC;
 static struct k_sem imu_data_ready_sem;
+
+/*
+ * Button IDs used for pairing confirmation and mode toggle.
+ *
+ * On nRF54H / nRF54L boards there are only 4 buttons numbered 1–4 by the
+ * hardware, but the BLE HID sample traditionally labels them starting from
+ * Button 1 (sw0).  The pairing confirm/reject buttons follow the same
+ * convention as the log message printed in ble_hid.c:
+ *
+ *   nRF54H / nRF54L : Button 2 (sw1) = confirm,  Button 3 (sw2) = reject
+ *   All other boards : Button 3 (sw2) = confirm,  Button 4 (sw3) = reject
+ *
+ * Button 0 (sw0) is always the mode-toggle button.
+ */
+#define BUTTON_ID_MODE_TOGGLE 0
+
+/* Queue button events from ISR callback into thread context work handler. */
+K_MSGQ_DEFINE(button_event_queue, sizeof(uint8_t), 8, 4);
 
 
 /* Work queue items for deferring interrupt context LED operations to thread context */
@@ -290,15 +308,46 @@ static void led_update_work_handler(struct k_work *work)
 
 static void button_work_handler(struct k_work *work)
 {
-	keyboard_ctrl_mode ^= 1;
-	led_off();
-#if IS_ENABLED(CONFIG_LED_NOTIFICATION_BLINK)
-	k_work_submit(&led_notify_work);
+	int err;
+	uint8_t button_id;
+
+	/* Drain all queued button events to avoid losing rapid presses. */
+	while (k_msgq_get(&button_event_queue, &button_id, K_NO_WAIT) == 0) {
+		if (button_id == BUTTON_ID_MODE_TOGGLE) {
+			keyboard_ctrl_mode ^= 1;
+			led_off();
+			#if IS_ENABLED(CONFIG_LED_NOTIFICATION_BLINK)
+			k_work_submit(&led_notify_work);
+			#endif
+		}
+#if IS_ENABLED(CONFIG_BLE_MODE_HID)
+		else if (ble_hid_pairing_confirmation_pending()) {
+			if (button_id == BLE_HID_BUTTON_ID_PAIRING_CONFIRM) {
+				err = ble_hid_confirm_pairing(true);
+				if (err != 0) {
+					LOG_ERR("Failed to confirm pairing (err %d)", err);
+				}
+			} else if (button_id == BLE_HID_BUTTON_ID_PAIRING_REJECT) {
+				err = ble_hid_confirm_pairing(false);
+				if (err != 0) {
+					LOG_ERR("Failed to reject pairing (err %d)", err);
+				}
+			}
+		}
+		/* Any other button is ignored while pairing is pending */
 #endif
+	}
 }
 
-static void button_click_handler(void)
+static void button_click_handler(uint8_t button_id)
 {
+	int err = k_msgq_put(&button_event_queue, &button_id, K_NO_WAIT);
+
+	if (err != 0) {
+		LOG_WRN("Button event queue full, dropping button %u", button_id);
+		return;
+	}
+
 	k_work_submit(&button_work);
 }
 

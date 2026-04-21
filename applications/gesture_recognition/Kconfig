@@ -85,7 +85,12 @@ config BLE_MODE_GATT_CUSTOM
 endchoice
 
 choice BT_HIDS_DEFAULT_PERM
-	default BT_HIDS_DEFAULT_PERM_RW_ENCRYPT if BLE_MODE_HID
+	default BT_HIDS_DEFAULT_PERM_RW_AUTHEN if BLE_MODE_HID
 endchoice
+
+config BLE_HID_MITM_AUTH
+	bool
+	default y if BLE_MODE_HID
+	select BT_SMP_ENFORCE_MITM
 
 source "Kconfig.zephyr"

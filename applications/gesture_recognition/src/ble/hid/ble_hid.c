@@ -12,6 +12,7 @@
 #include <zephyr/bluetooth/hci.h>
 #include <zephyr/bluetooth/uuid.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/kernel.h>
 #include <zephyr/settings/settings.h>
 
 #include <bluetooth/services/hids.h>
@@ -19,15 +20,15 @@
 LOG_MODULE_REGISTER(ble_hid);
 
 /* HID keyboard usage codes */
-#define KEY_ARROW_LEFT  0x50
+#define KEY_ARROW_LEFT	0x50
 #define KEY_ARROW_RIGHT 0x4F
-#define KEY_F5          0x3E
-#define KEY_ESC         0x29
+#define KEY_F5		0x3E
+#define KEY_ESC		0x29
 
 /* Consumer control bit positions (1-byte bitmap) */
 #define KEY_MEDIA_VOLUME_UP   BIT(0)
 #define KEY_MEDIA_VOLUME_DOWN BIT(1)
-#define KEY_MEDIA_MUTE        BIT(2)
+#define KEY_MEDIA_MUTE	      BIT(2)
 #define KEY_MEDIA_PLAY_PAUSE  BIT(3)
 #define KEY_MEDIA_PREV_TRACK  BIT(4)
 #define KEY_MEDIA_NEXT_TRACK  BIT(5)
@@ -52,18 +53,22 @@ LOG_MODULE_REGISTER(ble_hid);
 
 BT_HIDS_DEF(hids_obj, INPUT_REP_KEYBOARD_LEN, INPUT_REP_CONSUMER_LEN);
 
+struct pairing_data_mitm {
+	struct bt_conn *conn;
+	unsigned int passkey;
+};
+
+K_MSGQ_DEFINE(mitm_queue, sizeof(struct pairing_data_mitm), 1, 4);
 static const struct bt_data ad[] = {
 	BT_DATA_BYTES(BT_DATA_FLAGS, (BT_LE_AD_GENERAL | BT_LE_AD_NO_BREDR)),
-	BT_DATA_BYTES(BT_DATA_UUID16_ALL,
-				  BT_UUID_16_ENCODE(BT_UUID_HIDS_VAL),
-				  BT_UUID_16_ENCODE(BT_UUID_BAS_VAL)),
+	BT_DATA_BYTES(BT_DATA_UUID16_ALL, BT_UUID_16_ENCODE(BT_UUID_HIDS_VAL),
+		      BT_UUID_16_ENCODE(BT_UUID_BAS_VAL)),
 	BT_DATA_BYTES(BT_DATA_GAP_APPEARANCE,
-				  BT_BYTES_LIST_LE16(BT_APPEARANCE_HID_PRESENTATION_REMOTE)),
+		      BT_BYTES_LIST_LE16(BT_APPEARANCE_HID_PRESENTATION_REMOTE)),
 };
 
 static const struct bt_data sd[] = {
-	BT_DATA(BT_DATA_NAME_COMPLETE, CONFIG_BT_DEVICE_NAME,
-		sizeof(CONFIG_BT_DEVICE_NAME) - 1),
+	BT_DATA(BT_DATA_NAME_COMPLETE, CONFIG_BT_DEVICE_NAME, sizeof(CONFIG_BT_DEVICE_NAME) - 1),
 };
 
 static const uint8_t report_map[] = {
@@ -176,8 +181,7 @@ static void disconnected(struct bt_conn *conn, uint8_t reason)
 
 	err = bt_hids_disconnected(&hids_obj, conn);
 	if (err) {
-		LOG_ERR("Failed to notify HIDS about disconnection (err %d)",
-			err);
+		LOG_ERR("Failed to notify HIDS about disconnection (err %d)", err);
 	}
 
 	ble_connected = false;
@@ -201,8 +205,7 @@ static void disconnected(struct bt_conn *conn, uint8_t reason)
 	LOG_INF("Advertising successfully started");
 }
 
-static void security_changed(struct bt_conn *conn, bt_security_t level,
-			     enum bt_security_err err)
+static void security_changed(struct bt_conn *conn, bt_security_t level, enum bt_security_err err)
 {
 	char addr[BT_ADDR_LE_STR_LEN];
 
@@ -272,9 +275,141 @@ static void bt_ready(int err)
 	LOG_INF("Advertising successfully started");
 }
 
+static void auth_passkey_display(struct bt_conn *conn, unsigned int passkey)
+{
+	char addr[BT_ADDR_LE_STR_LEN];
+
+	bt_addr_le_to_str(bt_conn_get_dst(conn), addr, sizeof(addr));
+
+	LOG_INF("Passkey for %s: %06u", addr, passkey);
+}
+
+static void auth_passkey_confirm(struct bt_conn *conn, unsigned int passkey)
+{
+	int err;
+
+	char addr[BT_ADDR_LE_STR_LEN];
+
+	struct pairing_data_mitm pairing_data;
+
+	pairing_data.conn = bt_conn_ref(conn);
+	pairing_data.passkey = passkey;
+
+	bt_addr_le_to_str(bt_conn_get_dst(conn), addr, sizeof(addr));
+
+	err = k_msgq_put(&mitm_queue, &pairing_data, K_NO_WAIT);
+
+	if (err) {
+		LOG_ERR("Failed to queue pairing confirmation for %s (err %d)", addr, err);
+		bt_conn_unref(pairing_data.conn);
+		bt_conn_auth_cancel(conn);
+		return;
+	}
+
+	LOG_INF("Passkey for %s: %06u", addr, pairing_data.passkey);
+
+	LOG_INF("Press Button %u to confirm, Button %u to reject.",
+		BLE_HID_BUTTON_ID_PAIRING_CONFIRM, BLE_HID_BUTTON_ID_PAIRING_REJECT);
+}
+
+static void auth_cancel(struct bt_conn *conn)
+{
+	char addr[BT_ADDR_LE_STR_LEN];
+
+	bt_addr_le_to_str(bt_conn_get_dst(conn), addr, sizeof(addr));
+
+	LOG_INF("Pairing cancelled: %s", addr);
+}
+
+static void pairing_complete(struct bt_conn *conn, bool bonded)
+{
+	char addr[BT_ADDR_LE_STR_LEN];
+
+	bt_addr_le_to_str(bt_conn_get_dst(conn), addr, sizeof(addr));
+
+	LOG_INF("Pairing completed: %s, bonded: %d", addr, bonded);
+}
+
+static void pairing_failed(struct bt_conn *conn, enum bt_security_err reason)
+{
+	char addr[BT_ADDR_LE_STR_LEN];
+	struct pairing_data_mitm pairing_data;
+
+	if (k_msgq_peek(&mitm_queue, &pairing_data) != 0) {
+		return;
+	}
+
+	if (pairing_data.conn == conn) {
+		bt_conn_unref(pairing_data.conn);
+		k_msgq_get(&mitm_queue, &pairing_data, K_NO_WAIT);
+	}
+
+	bt_addr_le_to_str(bt_conn_get_dst(conn), addr, sizeof(addr));
+
+	LOG_ERR("Pairing failed conn: %s, reason %d %s", addr, reason,
+		bt_security_err_to_str(reason));
+}
+
+static struct bt_conn_auth_cb conn_auth_callbacks = {
+	.passkey_display = auth_passkey_display,
+	.passkey_confirm = auth_passkey_confirm,
+	.cancel = auth_cancel,
+};
+
+static struct bt_conn_auth_info_cb conn_auth_info_callbacks = {.pairing_complete = pairing_complete,
+							       .pairing_failed = pairing_failed};
+
+bool ble_hid_pairing_confirmation_pending(void)
+{
+	return k_msgq_num_used_get(&mitm_queue) > 0;
+}
+
+int ble_hid_confirm_pairing(bool accept)
+{
+	struct pairing_data_mitm pairing_data;
+
+	int err = k_msgq_get(&mitm_queue, &pairing_data, K_NO_WAIT);
+
+	if (err) {
+		return err;
+	}
+
+	if (accept) {
+		err = bt_conn_auth_passkey_confirm(pairing_data.conn);
+		if (err) {
+			LOG_ERR("Failed to confirm pairing (err %d)", err);
+		} else {
+			LOG_INF("Numeric Match, conn %p", pairing_data.conn);
+		}
+	} else {
+		err = bt_conn_auth_cancel(pairing_data.conn);
+
+		if (err) {
+			LOG_ERR("Failed to reject pairing (err %d)", err);
+		} else {
+			LOG_INF("Numeric Reject, conn %p", pairing_data.conn);
+		}
+	}
+	bt_conn_unref(pairing_data.conn);
+
+	return err;
+}
+
 int ble_hid_init(ble_connection_cb_t cb)
 {
 	int err;
+
+	err = bt_conn_auth_cb_register(&conn_auth_callbacks);
+	if (err) {
+		LOG_ERR("Failed to register authorization callbacks.");
+		return err;
+	}
+
+	err = bt_conn_auth_info_cb_register(&conn_auth_info_callbacks);
+	if (err) {
+		LOG_ERR("Failed to register authorization info callbacks.");
+		return err;
+	}
 
 	err = hids_service_init();
 
@@ -349,9 +484,7 @@ int ble_hid_send_key(ble_hid_key_t key)
 	}
 
 	if (is_consumer) {
-		err = bt_hids_inp_rep_send(&hids_obj, NULL,
-					   INPUT_REP_CONSUMER_IDX,
-					   consumer_report,
+		err = bt_hids_inp_rep_send(&hids_obj, NULL, INPUT_REP_CONSUMER_IDX, consumer_report,
 					   sizeof(consumer_report), NULL);
 		if (err) {
 			LOG_ERR("Failed to send consumer key (err %d)", err);
@@ -359,14 +492,10 @@ int ble_hid_send_key(ble_hid_key_t key)
 		}
 
 		memset(consumer_report, 0, sizeof(consumer_report));
-		err = bt_hids_inp_rep_send(&hids_obj, NULL,
-					   INPUT_REP_CONSUMER_IDX,
-					   consumer_report,
+		err = bt_hids_inp_rep_send(&hids_obj, NULL, INPUT_REP_CONSUMER_IDX, consumer_report,
 					   sizeof(consumer_report), NULL);
 	} else {
-		err = bt_hids_inp_rep_send(&hids_obj, NULL,
-					   INPUT_REP_KEYBOARD_IDX,
-					   keyboard_report,
+		err = bt_hids_inp_rep_send(&hids_obj, NULL, INPUT_REP_KEYBOARD_IDX, keyboard_report,
 					   sizeof(keyboard_report), NULL);
 		if (err) {
 			LOG_ERR("Failed to send keyboard key (err %d)", err);
@@ -374,9 +503,7 @@ int ble_hid_send_key(ble_hid_key_t key)
 		}
 
 		memset(keyboard_report, 0, sizeof(keyboard_report));
-		err = bt_hids_inp_rep_send(&hids_obj, NULL,
-					   INPUT_REP_KEYBOARD_IDX,
-					   keyboard_report,
+		err = bt_hids_inp_rep_send(&hids_obj, NULL, INPUT_REP_KEYBOARD_IDX, keyboard_report,
 					   sizeof(keyboard_report), NULL);
 	}
 

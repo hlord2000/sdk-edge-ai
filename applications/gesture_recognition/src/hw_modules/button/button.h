@@ -20,11 +20,11 @@
 extern "C" {
 #endif /* __cplusplus */
 
-
 /**
  * @brief Button click handler type
+ * @param[in] button_id  Identifier of the button that triggered the click event.
  */
-typedef void (*button_click_handler_t)(void);
+typedef void (*button_click_handler_t)(uint8_t button_id);
 
 /**
  * @brief Initialize button module
@@ -43,7 +43,6 @@ void button_reg_click_handler(button_click_handler_t click_handler);
 #ifdef __cplusplus
 }
 #endif /* __cplusplus */
-
 
 #endif /* __BUTTON_H__ */
 
