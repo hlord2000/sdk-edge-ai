@@ -116,6 +116,8 @@ The project has two keyboard control modes: Presentation Control and Music Contr
 Depending on the control mode, recognized gestures are mapped to different keyboard keys.
 Switch between control modes by pressing the user button.
 
+When Bluetooth LE HID pairing with MITM protection is enabled, the application also supports explicit passkey confirmation and rejection using dedicated buttons.
+
 The following table explains the LED indications for control modes and Bluetooth connection states on each device, and shows which button switches between control modes:
 
 .. list-table:: LED indication in different device states
@@ -174,6 +176,29 @@ The following table explains the LED indications for control modes and Bluetooth
 
        .. figure:: images/device-led-ble-connect-music-mode_nrf54l15tag.jpeg
           :alt: nRF54L15 TAG LED green, music mode
+
+Bluetooth LE HID passkey confirmation
+=====================================
+
+In Bluetooth HID mode, when passkey confirmation is requested, the serial log prints which buttons to use for pairing confirmation and rejection.
+
+.. list-table:: Pairing confirmation buttons (Bluetooth HID mode)
+   :header-rows: 1
+   :widths: 20 20 20
+
+   * - Device family
+     - Confirm pairing
+     - Reject pairing
+
+   * - nRF54H / nRF54L
+     - **Button 2**
+     - **Button 3**
+
+   * - Other supported boards
+     - **Button 3**
+     - **Button 4**
+
+The mode-switch button behavior is unchanged and remains available outside pending pairing confirmation.
 
 Configuration
 *************
@@ -322,6 +347,20 @@ Testing
 
       Connected 9C:B6:D0:C0:CE:FC (public)
       Security changed: 9C:B6:D0:C0:CE:FC (public) level 2
+
+   During pairing with passkey confirmation, the terminal can also print messages similar to:
+
+   .. code-block::
+
+      Passkey for 9C:B6:D0:C0:CE:FC (public): 123456
+      Press Button 2 to confirm, Button 3 to reject.
+
+   or (depending on the board):
+
+   .. code-block::
+
+      Passkey for 9C:B6:D0:C0:CE:FC (public): 123456
+      Press Button 3 to confirm, Button 4 to reject.
 
    After Bluetooth connection, the device changes LED indication from red to green, or red to blue depending on the keyboard control mode.
    You can now use the device to control media playback or presentation slides by making gestures.
