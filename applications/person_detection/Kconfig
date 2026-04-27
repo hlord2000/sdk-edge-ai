@@ -14,6 +14,11 @@ config IOU_THRESHOLD
 	int "Boxes IoU threshold, in per mille"
 	range 0 1000
 
+config ARDUCAM_MEGA
+	bool
+	select EXPERIMENTAL
+	default y
+
 endmenu
 
 source "Kconfig.zephyr"
